@@ -1,10 +1,11 @@
 use crate::canvas::CanvasCore;
 use crate::tile::TileCoord;
 
-use super::brush_renderer::GpuBrushRenderer;
+use super::brush_renderer::{GpuBrushRenderer, TileReclaimMode};
 use super::context;
 use super::error::GpuError;
 use super::readback;
+use super::tile_reclaim::TileReclaimGpu;
 use super::tile_store::GpuTileStore;
 
 pub struct GpuCanvasCore {
@@ -12,17 +13,20 @@ pub struct GpuCanvasCore {
     device: wgpu::Device,
     queue: wgpu::Queue,
     tile_store: GpuTileStore,
+    tile_reclaim: TileReclaimGpu,
 }
 
 impl GpuCanvasCore {
     pub async fn new() -> Result<Self, GpuError> {
         let (device, queue) = context::request_device().await?;
+        let tile_reclaim = TileReclaimGpu::new(&device);
 
         Ok(Self {
             canvas: CanvasCore::new(),
             device,
             queue,
             tile_store: GpuTileStore::new(),
+            tile_reclaim,
         })
     }
 
@@ -36,6 +40,14 @@ impl GpuCanvasCore {
 
     pub fn gpu_page_count(&self) -> usize {
         self.tile_store.page_count()
+    }
+
+    pub fn allocated_slot_count(&self) -> u64 {
+        self.canvas.allocated_slot_count()
+    }
+
+    pub fn free_slot_count(&self) -> usize {
+        self.canvas.free_slot_count()
     }
 
     pub fn read_tile_rgba8(&self, coord: TileCoord) -> Result<Option<Vec<u8>>, GpuError> {
@@ -66,7 +78,7 @@ impl GpuCanvasCore {
                 label: Some("brush draw encoder"),
             });
 
-        renderer.draw(
+        let output = renderer.draw(
             &self.device,
             &mut encoder,
             &self.tile_store,
@@ -75,6 +87,20 @@ impl GpuCanvasCore {
         )?;
 
         self.queue.submit(Some(encoder.finish()));
+
+        if output.reclaim_mode == TileReclaimMode::CheckAffectedTiles {
+            let empty_tiles = self.tile_reclaim.empty_tiles(
+                &self.device,
+                &self.queue,
+                &self.tile_store,
+                &stroke_tiles,
+            )?;
+
+            for tile in empty_tiles {
+                self.canvas.release_tile(tile.coord);
+            }
+        }
+
         Ok(())
     }
 }

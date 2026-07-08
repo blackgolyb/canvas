@@ -27,6 +27,10 @@ impl CanvasCore {
         self.allocator.allocated_len()
     }
 
+    pub fn free_slot_count(&self) -> usize {
+        self.allocator.free_len()
+    }
+
     pub fn tile_slot(&self, coord: TileCoord) -> Option<TileSlot> {
         self.tiles.get(coord)
     }
@@ -50,6 +54,12 @@ impl CanvasCore {
 
     pub fn reserve_tiles_for_brush(&mut self, brush: &impl BrushCommand) -> Vec<StrokeTile> {
         self.reserve_tiles_for_bounds(brush.bounds())
+    }
+
+    pub fn release_tile(&mut self, coord: TileCoord) -> Option<TileSlot> {
+        let slot = self.tiles.remove(coord)?;
+        self.allocator.free(slot);
+        Some(slot)
     }
 }
 
@@ -106,5 +116,18 @@ mod tests {
         assert_eq!(first, second);
         assert_eq!(canvas.tile_count(), 8);
         assert_eq!(canvas.allocated_slot_count(), 8);
+    }
+
+    #[test]
+    fn releases_tiles_for_slot_reuse() {
+        let mut canvas = CanvasCore::new();
+        let first = canvas.reserve_tiles_for_brush(&stroke());
+        let first_slot = first[0].slot;
+        let first_coord = first[0].coord;
+
+        assert_eq!(canvas.release_tile(first_coord), Some(first_slot));
+        assert_eq!(canvas.tile_count(), 7);
+        assert_eq!(canvas.allocated_slot_count(), 8);
+        assert_eq!(canvas.free_slot_count(), 1);
     }
 }

@@ -29,6 +29,7 @@ pub struct TileStore {
 #[derive(Debug, Default)]
 pub struct TileAllocator {
     next_slot: u64,
+    free_slots: Vec<TileSlot>,
 }
 
 impl TileCoord {
@@ -74,6 +75,10 @@ impl TileStore {
         self.tiles.insert(coord, slot)
     }
 
+    pub fn remove(&mut self, coord: TileCoord) -> Option<TileSlot> {
+        self.tiles.remove(&coord)
+    }
+
     pub fn get_or_insert_with(
         &mut self,
         coord: TileCoord,
@@ -92,7 +97,15 @@ impl TileAllocator {
         self.next_slot
     }
 
+    pub fn free_len(&self) -> usize {
+        self.free_slots.len()
+    }
+
     pub fn allocate(&mut self) -> TileSlot {
+        if let Some(slot) = self.free_slots.pop() {
+            return slot;
+        }
+
         let slot = self.next_slot;
         self.next_slot += 1;
 
@@ -100,6 +113,10 @@ impl TileAllocator {
             page_index: (slot / TILE_LAYERS_PER_PAGE as u64) as u32,
             layer_index: (slot % TILE_LAYERS_PER_PAGE as u64) as u32,
         }
+    }
+
+    pub fn free(&mut self, slot: TileSlot) {
+        self.free_slots.push(slot);
     }
 }
 
@@ -197,6 +214,22 @@ mod tests {
     }
 
     #[test]
+    fn removes_sparse_tile_slots() {
+        let mut store = TileStore::new();
+        let coord = TileCoord { x: -3, y: 4 };
+        let slot = TileSlot {
+            page_index: 1,
+            layer_index: 42,
+        };
+
+        store.insert(coord, slot);
+
+        assert_eq!(store.remove(coord), Some(slot));
+        assert_eq!(store.get(coord), None);
+        assert!(store.is_empty());
+    }
+
+    #[test]
     fn get_or_insert_keeps_existing_slot() {
         let mut store = TileStore::new();
         let coord = TileCoord { x: 2, y: 3 };
@@ -238,5 +271,22 @@ mod tests {
             }
         );
         assert_eq!(allocator.allocated_len(), TILE_LAYERS_PER_PAGE as u64 + 1);
+    }
+
+    #[test]
+    fn reuses_freed_slots_before_allocating_new_slots() {
+        let mut allocator = TileAllocator::new();
+        let first = allocator.allocate();
+        let second = allocator.allocate();
+
+        allocator.free(first);
+
+        assert_eq!(allocator.free_len(), 1);
+        assert_eq!(allocator.allocate(), first);
+        assert_eq!(allocator.allocated_len(), 2);
+        assert_eq!(allocator.allocate().layer_index, 2);
+        assert_eq!(allocator.allocated_len(), 3);
+
+        let _ = second;
     }
 }

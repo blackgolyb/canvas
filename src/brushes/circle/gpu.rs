@@ -1,5 +1,7 @@
 use crate::canvas::StrokeTile;
-use crate::gpu::{GpuBrushRenderer, GpuError, GpuTileDrawInfo, GpuTileStore, TILE_FORMAT};
+use crate::gpu::{
+    BrushDrawOutput, GpuBrushRenderer, GpuError, GpuTileDrawInfo, GpuTileStore, TILE_FORMAT,
+};
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
@@ -85,7 +87,7 @@ impl GpuBrushRenderer for CircleBrushGpu {
         tile_store: &GpuTileStore,
         command: Self::Command,
         tiles: &[StrokeTile],
-    ) -> Result<(), GpuError> {
+    ) -> Result<BrushDrawOutput, GpuError> {
         for page in tile_store.pages() {
             let page_tiles: Vec<StrokeTile> = tiles
                 .iter()
@@ -126,7 +128,7 @@ impl GpuBrushRenderer for CircleBrushGpu {
             pass.dispatch_workgroups(16, 16, resources.tile_count);
         }
 
-        Ok(())
+        Ok(BrushDrawOutput::keep_tiles())
     }
 }
 
