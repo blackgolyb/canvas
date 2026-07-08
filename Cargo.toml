@@ -1,0 +1,16 @@
+[package]
+name = "canvas-core"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "canvas_core"
+path = "src/lib.rs"
+
+[dependencies]
+bytemuck = { version = "1.16", features = ["derive"] }
+wgpu = "0.20"
+
+[dev-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+pollster = "0.3"
