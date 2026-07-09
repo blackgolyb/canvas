@@ -129,8 +129,10 @@ pub struct CanvasControllerState {
     viewport_width: i32,
     viewport_height: i32,
     frame_generation: i32,
+    last_pressure: f64,
     tool: ActiveTool,
     last_point: Option<Point>,
+    last_point_pressure: Option<f64>,
     radius: f32,
 }
 
@@ -141,8 +143,10 @@ impl Default for CanvasControllerState {
             viewport_width: 0,
             viewport_height: 0,
             frame_generation: 0,
+            last_pressure: 0.0,
             tool: ActiveTool::Circle,
             last_point: None,
+            last_point_pressure: None,
             radius: 16.0,
         }
     }
@@ -163,10 +167,14 @@ impl CanvasControllerState {
     fn draw_to(&mut self, point: Point, pressure: f64) -> Result<(), String> {
         let Some(previous) = self.last_point else {
             self.last_point = Some(point);
+            self.last_point_pressure = Some(pressure);
             return Ok(());
         };
 
-        let radius = self.radius;
+        let previous_pressure = self.last_point_pressure.unwrap_or(pressure);
+        let start_radius = pressure_radius(self.radius, previous_pressure);
+        let end_radius = pressure_radius(self.radius, pressure);
+        let opacity = pressure_opacity(pressure);
         let tool = self.tool;
 
         with_backend_mut(|backend| {
@@ -177,9 +185,9 @@ impl CanvasControllerState {
                             start: previous,
                             end: point,
                         },
-                        start_radius: radius,
-                        end_radius: radius,
-                        color: [0.05, 0.35, 1.0, pressure.clamp(0.1, 1.0) as f32],
+                        start_radius,
+                        end_radius,
+                        color: [0.05, 0.35, 1.0, opacity],
                     };
                     backend
                         .canvas
@@ -192,9 +200,9 @@ impl CanvasControllerState {
                             start: previous,
                             end: point,
                         },
-                        start_radius: radius,
-                        end_radius: radius,
-                        strength: pressure.clamp(0.1, 1.0) as f32,
+                        start_radius,
+                        end_radius,
+                        strength: opacity,
                     };
                     backend
                         .canvas
@@ -207,6 +215,7 @@ impl CanvasControllerState {
         })?;
 
         self.last_point = Some(point);
+        self.last_point_pressure = Some(pressure);
         Ok(())
     }
 
@@ -228,6 +237,18 @@ impl CanvasControllerState {
         self.frame_generation = self.frame_generation.wrapping_add(1);
         Ok(())
     }
+}
+
+fn pressure_to(pressure: f64, min: f64, base: f64) -> f64 {
+    min + (base - min) * pressure.clamp(0.0, 1.0)
+}
+
+fn pressure_opacity(pressure: f64) -> f32 {
+    pressure_to(pressure, 0.05, 1.0) as f32
+}
+
+fn pressure_radius(base_radius: f32, pressure: f64) -> f32 {
+    pressure_to(pressure, 0.0, f64::from(base_radius)) as f32
 }
 
 #[no_mangle]
@@ -293,6 +314,7 @@ mod ffi {
         #[qproperty(i32, viewport_width, cxx_name = "viewportWidth")]
         #[qproperty(i32, viewport_height, cxx_name = "viewportHeight")]
         #[qproperty(i32, frame_generation, cxx_name = "frameGeneration")]
+        #[qproperty(f64, last_pressure, cxx_name = "lastPressure")]
         type CanvasController = super::CanvasControllerState;
 
         #[qinvokable]
@@ -349,34 +371,40 @@ impl ffi::CanvasController {
         self.active_tool_changed();
     }
 
-    pub fn pointer_pressed(mut self: Pin<&mut Self>, x: f64, y: f64, _pressure: f64) {
-        let mut rust = self.as_mut().rust_mut();
-        rust.last_point = Some(rust.canvas_point(x, y));
+    pub fn pointer_pressed(mut self: Pin<&mut Self>, x: f64, y: f64, pressure: f64) {
+        {
+            let mut rust = self.as_mut().rust_mut();
+            rust.last_pressure = pressure;
+            rust.last_point = Some(rust.canvas_point(x, y));
+            rust.last_point_pressure = Some(pressure);
+        }
+        self.last_pressure_changed();
     }
 
     pub fn pointer_moved(mut self: Pin<&mut Self>, x: f64, y: f64, pressure: f64) {
         let updated = {
             let mut rust = self.as_mut().rust_mut();
+            rust.last_pressure = pressure;
             let point = rust.canvas_point(x, y);
             rust.draw_to(point, pressure)
                 .and_then(|_| rust.render_viewport())
                 .is_ok()
         };
+        self.as_mut().last_pressure_changed();
         if updated {
             self.frame_generation_changed();
         }
     }
 
-    pub fn pointer_released(mut self: Pin<&mut Self>, x: f64, y: f64, pressure: f64) {
+    pub fn pointer_released(mut self: Pin<&mut Self>, _x: f64, _y: f64, _pressure: f64) {
         let updated = {
             let mut rust = self.as_mut().rust_mut();
-            let point = rust.canvas_point(x, y);
-            let result = rust
-                .draw_to(point, pressure)
-                .and_then(|_| rust.render_viewport());
+            rust.last_pressure = 0.0;
             rust.last_point = None;
-            result.is_ok()
+            rust.last_point_pressure = None;
+            rust.render_viewport().is_ok()
         };
+        self.as_mut().last_pressure_changed();
         if updated {
             self.frame_generation_changed();
         }

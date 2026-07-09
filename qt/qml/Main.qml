@@ -102,6 +102,7 @@ Window {
             }
 
             CanvasInputItem {
+                id: input
                 anchors.fill: parent
                 controller: root.controller
             }
@@ -110,6 +111,8 @@ Window {
                 anchors.centerIn: parent
                 text: "Rust GPU viewport " + root.controller.viewportWidth + "x" + root.controller.viewportHeight
                     + "\nFrame " + root.controller.frameGeneration
+                    + "\nPressure " + root.controller.lastPressure.toFixed(3)
+                    + "\nInput " + input.lastInputEvent
                     + "\nQt displays Rust's Vulkan texture"
                 color: "#9aa0a6"
                 horizontalAlignment: Text.AlignHCenter
