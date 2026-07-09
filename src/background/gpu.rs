@@ -1,16 +1,9 @@
-use crate::background::CanvasBackground;
+use crate::gpu::{Viewport, ViewportRenderTarget};
 
-use super::viewport::{Viewport, ViewportRenderTarget};
-
-mod dotted;
-mod lines;
-mod solid;
-mod transparent;
-
-pub use dotted::{DottedBackgroundGpu, GpuDottedBackground};
-pub use lines::{GpuLineBackground, LineBackgroundGpu};
-pub use solid::{GpuSolidBackground, SolidBackgroundGpu};
-pub use transparent::TransparentBackgroundGpu;
+use super::{
+    CanvasBackground, DottedBackgroundGpu, LineBackgroundGpu, SolidBackgroundGpu,
+    TransparentBackgroundGpu,
+};
 
 pub struct GpuBackgroundRenderer {
     transparent: TransparentBackgroundGpu,

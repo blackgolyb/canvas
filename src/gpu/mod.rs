@@ -1,4 +1,3 @@
-mod background;
 mod brush_renderer;
 mod canvas;
 mod context;
@@ -8,7 +7,7 @@ mod tile_reclaim;
 mod tile_store;
 mod viewport;
 
-pub use background::{
+pub use crate::background::{
     DottedBackgroundGpu, GpuBackgroundRenderer, GpuDottedBackground, GpuLineBackground,
     GpuSolidBackground, LineBackgroundGpu, SolidBackgroundGpu, TransparentBackgroundGpu,
 };

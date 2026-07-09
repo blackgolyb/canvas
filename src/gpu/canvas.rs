@@ -1,9 +1,8 @@
-use crate::background::CanvasBackground;
+use crate::background::{CanvasBackground, GpuBackgroundRenderer};
 use crate::canvas::CanvasCore;
 use crate::cursor::{CanvasCursor, GpuCursorRenderer};
 use crate::tile::TileCoord;
 
-use super::background::GpuBackgroundRenderer;
 use super::brush_renderer::{GpuBrushRenderer, TileReclaimMode};
 use super::context;
 use super::error::GpuError;

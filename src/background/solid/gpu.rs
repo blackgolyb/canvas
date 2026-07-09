@@ -1,10 +1,9 @@
-use crate::background::SolidBackground;
+use crate::gpu::{ViewportRenderTarget, TILE_FORMAT};
 
 use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
-use super::super::tile_store::TILE_FORMAT;
-use super::super::viewport::ViewportRenderTarget;
+use super::SolidBackground;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]

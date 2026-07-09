@@ -1,3 +1,7 @@
+mod gpu;
+
+pub use gpu::{DottedBackgroundGpu, GpuDottedBackground};
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DottedBackground {
     pub background_color: [f32; 4],

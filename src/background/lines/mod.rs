@@ -1,3 +1,7 @@
+mod gpu;
+
+pub use gpu::{GpuLineBackground, LineBackgroundGpu};
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LineBackground {
     pub background_color: [f32; 4],

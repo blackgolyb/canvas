@@ -1,5 +1,4 @@
-use super::super::tile_store::TILE_FORMAT;
-use super::super::viewport::ViewportRenderTarget;
+use crate::gpu::{ViewportRenderTarget, TILE_FORMAT};
 
 pub struct TransparentBackgroundGpu {
     bind_group_layout: wgpu::BindGroupLayout,
