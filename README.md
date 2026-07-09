@@ -74,6 +74,8 @@ cmake --build build/qt
 
 The Qt build invokes Cargo with `--features qt` and links the generated `cxx-qt` `CanvasController` QML module.
 
+The current Qt view uses a temporary debug preview path: after a stroke, Rust reads back the visible GPU tiles, writes `output/qt_preview.bmp`, and QML displays that image. This is only for validating input-to-brush rendering; production rendering should replace it with direct GPU/QRhi interop.
+
 Equivalent manual run:
 
 ```bash

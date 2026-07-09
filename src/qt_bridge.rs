@@ -1,20 +1,42 @@
 use crate::brush::{Point, StrokePath};
 use crate::brushes::{CircleBrushGpu, CircleBrushStroke, EraseBrushGpu, EraseBrushStroke};
-use crate::gpu::GpuCanvasCore;
+use crate::gpu::{GpuCanvasCore, Viewport};
 use core::pin::Pin;
 #[cfg(feature = "qt")]
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
+use std::sync::{Mutex, OnceLock};
 
+#[derive(Clone, Copy)]
 enum ActiveTool {
     Circle,
     Erase,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct CanvasQtVulkanDeviceInfo {
+    pub physical_device: u64,
+    pub device: u64,
+    pub queue_family_index: u32,
+    pub queue_index: u32,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct CanvasQtViewportTextureInfo {
+    pub image: u64,
+    pub layout: i32,
+    pub width: u32,
+    pub height: u32,
+    pub generation: i32,
 }
 
 struct CanvasBackend {
     canvas: GpuCanvasCore,
     circle_brush: CircleBrushGpu,
     erase_brush: EraseBrushGpu,
+    viewport: Viewport,
 }
 
 impl CanvasBackend {
@@ -27,13 +49,86 @@ impl CanvasBackend {
             canvas,
             circle_brush,
             erase_brush,
+            viewport: Viewport {
+                origin_x: 0,
+                origin_y: 0,
+                width: 1,
+                height: 1,
+            },
+        })
+    }
+
+    fn render_viewport(&mut self) -> Result<(), String> {
+        self.canvas
+            .render_viewport(self.viewport)
+            .map(|_| ())
+            .map_err(|error| error.to_string())
+    }
+
+    fn vulkan_device_info(&self) -> Option<CanvasQtVulkanDeviceInfo> {
+        use ash::vk::Handle;
+
+        unsafe {
+            self.canvas
+                .device()
+                .as_hal::<wgpu::hal::api::Vulkan, _, _>(|hal_device| {
+                    hal_device.map(|device| CanvasQtVulkanDeviceInfo {
+                        physical_device: device.raw_physical_device().as_raw(),
+                        device: device.raw_device().handle().as_raw(),
+                        queue_family_index: device.queue_family_index(),
+                        queue_index: device.queue_index(),
+                    })
+                })
+                .flatten()
+        }
+    }
+
+    fn viewport_texture_info(&mut self, generation: i32) -> Option<CanvasQtViewportTextureInfo> {
+        use ash::vk::Handle;
+
+        let target = self.canvas.render_viewport(self.viewport).ok()?;
+        let image = unsafe {
+            target
+                .texture()
+                .as_hal::<wgpu::hal::api::Vulkan, _, _>(|hal_texture| {
+                    hal_texture.map(|texture| texture.raw_handle().as_raw())
+                })
+        }?;
+
+        Some(CanvasQtViewportTextureInfo {
+            image,
+            layout: ash::vk::ImageLayout::GENERAL.as_raw(),
+            width: target.width(),
+            height: target.height(),
+            generation,
         })
     }
 }
 
+static CANVAS_BACKEND: OnceLock<Result<Mutex<CanvasBackend>, String>> = OnceLock::new();
+
+fn backend_mutex() -> Result<&'static Mutex<CanvasBackend>, String> {
+    match CANVAS_BACKEND.get_or_init(|| CanvasBackend::new().map(Mutex::new)) {
+        Ok(backend) => Ok(backend),
+        Err(error) => Err(error.clone()),
+    }
+}
+
+fn with_backend_mut<R>(
+    callback: impl FnOnce(&mut CanvasBackend) -> Result<R, String>,
+) -> Result<R, String> {
+    let backend = backend_mutex()?;
+    let mut backend = backend
+        .lock()
+        .map_err(|_| String::from("canvas backend mutex was poisoned"))?;
+    callback(&mut backend)
+}
+
 pub struct CanvasControllerState {
-    backend: Option<CanvasBackend>,
     active_tool: QString,
+    viewport_width: i32,
+    viewport_height: i32,
+    frame_generation: i32,
     tool: ActiveTool,
     last_point: Option<Point>,
     radius: f32,
@@ -42,8 +137,10 @@ pub struct CanvasControllerState {
 impl Default for CanvasControllerState {
     fn default() -> Self {
         Self {
-            backend: None,
             active_tool: QString::from("circle"),
+            viewport_width: 0,
+            viewport_height: 0,
+            frame_generation: 0,
             tool: ActiveTool::Circle,
             last_point: None,
             radius: 16.0,
@@ -52,12 +149,15 @@ impl Default for CanvasControllerState {
 }
 
 impl CanvasControllerState {
-    fn ensure_backend(&mut self) -> Result<&mut CanvasBackend, String> {
-        if self.backend.is_none() {
-            self.backend = Some(CanvasBackend::new()?);
-        }
+    fn canvas_point(&self, x: f64, y: f64) -> Point {
+        let (origin_x, origin_y) =
+            with_backend_mut(|backend| Ok((backend.viewport.origin_x, backend.viewport.origin_y)))
+                .unwrap_or((0, 0));
 
-        Ok(self.backend.as_mut().expect("backend was just initialized"))
+        Point {
+            x: origin_x as f32 + x as f32,
+            y: origin_y as f32 + y as f32,
+        }
     }
 
     fn draw_to(&mut self, point: Point, pressure: f64) -> Result<(), String> {
@@ -67,48 +167,115 @@ impl CanvasControllerState {
         };
 
         let radius = self.radius;
-        let tool = match self.tool {
-            ActiveTool::Circle => ActiveTool::Circle,
-            ActiveTool::Erase => ActiveTool::Erase,
-        };
-        let backend = self.ensure_backend()?;
+        let tool = self.tool;
 
-        match tool {
-            ActiveTool::Circle => {
-                let stroke = CircleBrushStroke {
-                    path: StrokePath {
-                        start: previous,
-                        end: point,
-                    },
-                    start_radius: radius,
-                    end_radius: radius,
-                    color: [0.05, 0.35, 1.0, pressure.clamp(0.1, 1.0) as f32],
-                };
-                backend
-                    .canvas
-                    .draw_brush(&backend.circle_brush, stroke)
-                    .map_err(|error| error.to_string())?;
+        with_backend_mut(|backend| {
+            match tool {
+                ActiveTool::Circle => {
+                    let stroke = CircleBrushStroke {
+                        path: StrokePath {
+                            start: previous,
+                            end: point,
+                        },
+                        start_radius: radius,
+                        end_radius: radius,
+                        color: [0.05, 0.35, 1.0, pressure.clamp(0.1, 1.0) as f32],
+                    };
+                    backend
+                        .canvas
+                        .draw_brush(&backend.circle_brush, stroke)
+                        .map_err(|error| error.to_string())?;
+                }
+                ActiveTool::Erase => {
+                    let stroke = EraseBrushStroke {
+                        path: StrokePath {
+                            start: previous,
+                            end: point,
+                        },
+                        start_radius: radius,
+                        end_radius: radius,
+                        strength: pressure.clamp(0.1, 1.0) as f32,
+                    };
+                    backend
+                        .canvas
+                        .draw_brush(&backend.erase_brush, stroke)
+                        .map_err(|error| error.to_string())?;
+                }
             }
-            ActiveTool::Erase => {
-                let stroke = EraseBrushStroke {
-                    path: StrokePath {
-                        start: previous,
-                        end: point,
-                    },
-                    start_radius: radius,
-                    end_radius: radius,
-                    strength: pressure.clamp(0.1, 1.0) as f32,
-                };
-                backend
-                    .canvas
-                    .draw_brush(&backend.erase_brush, stroke)
-                    .map_err(|error| error.to_string())?;
-            }
-        }
+
+            Ok(())
+        })?;
 
         self.last_point = Some(point);
         Ok(())
     }
+
+    fn render_viewport(&mut self) -> Result<(), String> {
+        with_backend_mut(|backend| backend.render_viewport())?;
+        self.frame_generation = self.frame_generation.wrapping_add(1);
+        Ok(())
+    }
+
+    fn resize_viewport(&mut self, width: u32, height: u32) -> Result<(), String> {
+        self.viewport_width = width as i32;
+        self.viewport_height = height as i32;
+
+        with_backend_mut(|backend| {
+            backend.viewport.width = width.max(1);
+            backend.viewport.height = height.max(1);
+            backend.render_viewport()
+        })?;
+        self.frame_generation = self.frame_generation.wrapping_add(1);
+        Ok(())
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn canvas_qt_init_gpu() -> bool {
+    backend_mutex().is_ok()
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn canvas_qt_vulkan_device_info(out: *mut CanvasQtVulkanDeviceInfo) -> bool {
+    if out.is_null() {
+        return false;
+    }
+
+    let Ok(info) = with_backend_mut(|backend| {
+        backend
+            .vulkan_device_info()
+            .ok_or_else(|| String::from("wgpu backend is not Vulkan"))
+    }) else {
+        return false;
+    };
+
+    unsafe {
+        *out = info;
+    }
+    true
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn canvas_qt_viewport_texture_info(
+    generation: i32,
+    out: *mut CanvasQtViewportTextureInfo,
+) -> bool {
+    if out.is_null() {
+        return false;
+    }
+
+    let Ok(info) = with_backend_mut(|backend| {
+        backend
+            .viewport_texture_info(generation)
+            .ok_or_else(|| String::from("viewport texture is not available"))
+    }) else {
+        return false;
+    };
+
+    unsafe {
+        *out = info;
+    }
+    true
 }
 
 #[cxx_qt::bridge]
@@ -123,7 +290,13 @@ mod ffi {
         #[qobject]
         #[qml_element]
         #[qproperty(QString, active_tool, cxx_name = "activeTool")]
+        #[qproperty(i32, viewport_width, cxx_name = "viewportWidth")]
+        #[qproperty(i32, viewport_height, cxx_name = "viewportHeight")]
+        #[qproperty(i32, frame_generation, cxx_name = "frameGeneration")]
         type CanvasController = super::CanvasControllerState;
+
+        #[qinvokable]
+        fn set_viewport_size(self: Pin<&mut CanvasController>, width: f64, height: f64);
 
         #[qinvokable]
         fn select_circle_brush(self: Pin<&mut CanvasController>);
@@ -143,6 +316,25 @@ mod ffi {
 }
 
 impl ffi::CanvasController {
+    pub fn set_viewport_size(mut self: Pin<&mut Self>, width: f64, height: f64) {
+        let width = width.round().max(0.0) as u32;
+        let height = height.round().max(0.0) as u32;
+        let updated = {
+            let mut rust = self.as_mut().rust_mut();
+            if rust.viewport_width == width as i32 && rust.viewport_height == height as i32 {
+                false
+            } else {
+                rust.resize_viewport(width, height).is_ok()
+            }
+        };
+
+        if updated {
+            self.as_mut().viewport_width_changed();
+            self.as_mut().viewport_height_changed();
+            self.frame_generation_changed();
+        }
+    }
+
     pub fn select_circle_brush(mut self: Pin<&mut Self>) {
         let mut rust = self.as_mut().rust_mut();
         rust.tool = ActiveTool::Circle;
@@ -159,32 +351,34 @@ impl ffi::CanvasController {
 
     pub fn pointer_pressed(mut self: Pin<&mut Self>, x: f64, y: f64, _pressure: f64) {
         let mut rust = self.as_mut().rust_mut();
-        rust.last_point = Some(Point {
-            x: x as f32,
-            y: y as f32,
-        });
+        rust.last_point = Some(rust.canvas_point(x, y));
     }
 
     pub fn pointer_moved(mut self: Pin<&mut Self>, x: f64, y: f64, pressure: f64) {
-        let mut rust = self.as_mut().rust_mut();
-        let _ = rust.draw_to(
-            Point {
-                x: x as f32,
-                y: y as f32,
-            },
-            pressure,
-        );
+        let updated = {
+            let mut rust = self.as_mut().rust_mut();
+            let point = rust.canvas_point(x, y);
+            rust.draw_to(point, pressure)
+                .and_then(|_| rust.render_viewport())
+                .is_ok()
+        };
+        if updated {
+            self.frame_generation_changed();
+        }
     }
 
     pub fn pointer_released(mut self: Pin<&mut Self>, x: f64, y: f64, pressure: f64) {
-        let mut rust = self.as_mut().rust_mut();
-        let _ = rust.draw_to(
-            Point {
-                x: x as f32,
-                y: y as f32,
-            },
-            pressure,
-        );
-        rust.last_point = None;
+        let updated = {
+            let mut rust = self.as_mut().rust_mut();
+            let point = rust.canvas_point(x, y);
+            let result = rust
+                .draw_to(point, pressure)
+                .and_then(|_| rust.render_viewport());
+            rust.last_point = None;
+            result.is_ok()
+        };
+        if updated {
+            self.frame_generation_changed();
+        }
     }
 }

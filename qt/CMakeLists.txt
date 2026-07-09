@@ -5,7 +5,7 @@ project(CanvasQt LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-find_package(Qt6 REQUIRED COMPONENTS Core Gui Qml Quick)
+find_package(Qt6 REQUIRED COMPONENTS Core Gui GuiPrivate Qml Quick QuickPrivate)
 find_program(QML_EXECUTABLE qml REQUIRED)
 get_target_property(QMAKE_EXECUTABLE Qt6::qmake IMPORTED_LOCATION)
 
@@ -37,6 +37,9 @@ qt_add_executable(canvas_qt
     main.cpp
     canvas_input_item.cpp
     canvas_input_item.h
+    canvas_render_item.cpp
+    canvas_render_item.h
+    canvas_rust_bridge.h
 )
 
 set(CANVAS_RUST_TARGET_DIR "${CMAKE_BINARY_DIR}/cargo-target")
@@ -59,6 +62,12 @@ add_custom_command(
     DEPENDS
         "${CMAKE_SOURCE_DIR}/../Cargo.toml"
         "${CMAKE_SOURCE_DIR}/../build.rs"
+        "${CMAKE_SOURCE_DIR}/../src/canvas.rs"
+        "${CMAKE_SOURCE_DIR}/../src/gpu/canvas.rs"
+        "${CMAKE_SOURCE_DIR}/../src/gpu/context.rs"
+        "${CMAKE_SOURCE_DIR}/../src/gpu/mod.rs"
+        "${CMAKE_SOURCE_DIR}/../src/gpu/viewport.rs"
+        "${CMAKE_SOURCE_DIR}/../src/gpu/viewport.wgsl"
         "${CMAKE_SOURCE_DIR}/../src/qt_bridge.rs"
     VERBATIM
 )
@@ -84,8 +93,10 @@ target_link_libraries(canvas_qt
     PRIVATE
         Qt6::Core
         Qt6::Gui
+        Qt6::GuiPrivate
         Qt6::Qml
         Qt6::Quick
+        Qt6::QuickPrivate
         -Wl,--whole-archive
         canvas_core_rust
         -Wl,--no-whole-archive

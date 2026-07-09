@@ -4,7 +4,10 @@ use super::error::GpuError;
 use super::tile_store::TILE_FORMAT;
 
 pub async fn request_device() -> Result<(wgpu::Device, wgpu::Queue), GpuError> {
-    let instance = wgpu::Instance::default();
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::VULKAN,
+        ..Default::default()
+    });
     let adapter = instance
         .request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,

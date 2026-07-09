@@ -1,15 +1,21 @@
 #include "canvas_input_item.h"
+#include "canvas_render_item.h"
+#include "canvas_rust_bridge.h"
 
 #include <QGuiApplication>
 #include <QDebug>
 #include <QDir>
+#include <QQuickGraphicsDevice>
+#include <QQuickWindow>
 #include <QQmlApplicationEngine>
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlError>
 #include <QUrl>
 #include <QtQml>
+#include <cstdint>
 #include <cstdio>
+#include <vulkan/vulkan.h>
 
 extern void qml_register_types_CanvasRust();
 
@@ -43,7 +49,19 @@ int main(int argc, char *argv[])
 
     QGuiApplication app(argc, argv);
 
+    if (!canvas_qt_init_gpu()) {
+        std::fprintf(stderr, "Failed to initialize Rust GPU backend.\n");
+        return 1;
+    }
+
+    CanvasQtVulkanDeviceInfo vulkanDeviceInfo;
+    if (!canvas_qt_vulkan_device_info(&vulkanDeviceInfo)) {
+        std::fprintf(stderr, "Rust GPU backend did not expose a Vulkan device.\n");
+        return 1;
+    }
+
     qmlRegisterType<CanvasInputItem>("CanvasQt", 1, 0, "CanvasInputItem");
+    qmlRegisterType<CanvasRenderItem>("CanvasQt", 1, 0, "CanvasRenderItem");
     qml_register_types_CanvasRust();
 
     QQmlApplicationEngine engine;
@@ -80,9 +98,23 @@ int main(int argc, char *argv[])
         return -1;
     }
 
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+    if (!window) {
+        std::fprintf(stderr, "Root QML object is not a QQuickWindow.\n");
+        return -1;
+    }
+
+    window->setGraphicsDevice(QQuickGraphicsDevice::fromDeviceObjects(
+        reinterpret_cast<VkPhysicalDevice>(static_cast<std::uintptr_t>(vulkanDeviceInfo.physical_device)),
+        reinterpret_cast<VkDevice>(static_cast<std::uintptr_t>(vulkanDeviceInfo.device)),
+        static_cast<int>(vulkanDeviceInfo.queue_family_index),
+        static_cast<int>(vulkanDeviceInfo.queue_index)));
+
     if (smokeMode) {
         return 0;
     }
+
+    window->setVisible(true);
 
     return app.exec();
 }

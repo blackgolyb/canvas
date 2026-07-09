@@ -42,6 +42,8 @@ cmake --build build/qt
 
 This builds `canvas-core` through Cargo with `--features qt`, exports the generated `CanvasRust` QML plugin, and links it into `canvas_qt` as a static plugin.
 
+The visible canvas is currently a debug preview. Rust writes `output/qt_preview.bmp` after strokes and QML reloads it via `previewGeneration`. This intentionally uses CPU readback only as a temporary validation path.
+
 Manual run:
 
 ```bash

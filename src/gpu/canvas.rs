@@ -7,6 +7,7 @@ use super::error::GpuError;
 use super::readback;
 use super::tile_reclaim::TileReclaimGpu;
 use super::tile_store::GpuTileStore;
+use super::viewport::{Viewport, ViewportRenderTarget, ViewportRenderer};
 
 pub struct GpuCanvasCore {
     canvas: CanvasCore,
@@ -14,12 +15,14 @@ pub struct GpuCanvasCore {
     queue: wgpu::Queue,
     tile_store: GpuTileStore,
     tile_reclaim: TileReclaimGpu,
+    viewport_renderer: ViewportRenderer,
 }
 
 impl GpuCanvasCore {
     pub async fn new() -> Result<Self, GpuError> {
         let (device, queue) = context::request_device().await?;
         let tile_reclaim = TileReclaimGpu::new(&device);
+        let viewport_renderer = ViewportRenderer::new(&device);
 
         Ok(Self {
             canvas: CanvasCore::new(),
@@ -27,6 +30,7 @@ impl GpuCanvasCore {
             queue,
             tile_store: GpuTileStore::new(),
             tile_reclaim,
+            viewport_renderer,
         })
     }
 
@@ -102,5 +106,25 @@ impl GpuCanvasCore {
         }
 
         Ok(())
+    }
+
+    pub fn render_viewport(
+        &mut self,
+        viewport: Viewport,
+    ) -> Result<&ViewportRenderTarget, GpuError> {
+        let visible_tiles = self.canvas.tiles_intersecting_rect(
+            viewport.origin_x,
+            viewport.origin_y,
+            viewport.width,
+            viewport.height,
+        );
+
+        self.viewport_renderer.render(
+            &self.device,
+            &self.queue,
+            &self.tile_store,
+            viewport,
+            &visible_tiles,
+        )
     }
 }
