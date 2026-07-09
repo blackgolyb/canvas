@@ -1,3 +1,4 @@
+pub mod background;
 pub mod brush;
 pub mod brushes;
 pub mod canvas;
@@ -6,6 +7,7 @@ pub mod gpu;
 pub mod qt_bridge;
 pub mod tile;
 
+pub use background::{CanvasBackground, DottedBackground, LineBackground, SolidBackground};
 pub use brush::{BrushCommand, Point, StrokeBounds, StrokePath};
 pub use brushes::{
     CircleBrushGpu, CircleBrushResources, CircleBrushStroke, EraseBrushGpu, EraseBrushResources,
@@ -13,7 +15,9 @@ pub use brushes::{
 };
 pub use canvas::{CanvasCore, StrokeTile};
 pub use gpu::{
-    BrushDrawOutput, GpuBrushRenderer, GpuCanvasCore, GpuError, GpuTileDrawInfo, GpuTilePage,
-    GpuTileStore, TileReclaimMode,
+    BrushDrawOutput, DottedBackgroundGpu, GpuBackgroundRenderer, GpuBrushRenderer, GpuCanvasCore,
+    GpuDottedBackground, GpuError, GpuLineBackground, GpuSolidBackground, GpuTileDrawInfo,
+    GpuTilePage, GpuTileStore, LineBackgroundGpu, SolidBackgroundGpu, TileReclaimMode,
+    TransparentBackgroundGpu,
 };
 pub use tile::{LocalCoord, TileCoord, TileSlot, TileStore, TILE_LAYERS_PER_PAGE, TILE_SIZE};

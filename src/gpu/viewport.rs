@@ -101,39 +101,13 @@ impl ViewportRenderer {
     pub fn render(
         &mut self,
         device: &wgpu::Device,
-        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
         tile_store: &GpuTileStore,
         viewport: Viewport,
         visible_tiles: &[StrokeTile],
     ) -> Result<&ViewportRenderTarget, GpuError> {
         self.ensure_target(device, viewport.width.max(1), viewport.height.max(1));
         let target = self.target.as_ref().expect("viewport target exists");
-
-        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("canvas viewport render encoder"),
-        });
-
-        {
-            let _clear_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("canvas viewport clear pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target.view(),
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color {
-                            r: 0.12549,
-                            g: 0.12941,
-                            b: 0.14118,
-                            a: 1.0,
-                        }),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-            });
-        }
 
         for page in tile_store.pages() {
             let page_tiles: Vec<ViewportTileDrawInfo> = visible_tiles
@@ -189,8 +163,6 @@ impl ViewportRenderer {
             );
         }
 
-        queue.submit(Some(encoder.finish()));
-
         Ok(self.target.as_ref().expect("viewport target exists"))
     }
 
@@ -198,7 +170,7 @@ impl ViewportRenderer {
         self.target.as_ref()
     }
 
-    fn ensure_target(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+    pub fn ensure_target(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         let needs_new_target = self
             .target
             .as_ref()
@@ -239,7 +211,7 @@ fn create_viewport_bind_group_layout(device: &wgpu::Device) -> wgpu::BindGroupLa
                 binding: 2,
                 visibility: wgpu::ShaderStages::COMPUTE,
                 ty: wgpu::BindingType::StorageTexture {
-                    access: wgpu::StorageTextureAccess::WriteOnly,
+                    access: wgpu::StorageTextureAccess::ReadWrite,
                     format: TILE_FORMAT,
                     view_dimension: wgpu::TextureViewDimension::D2,
                 },

@@ -1,3 +1,4 @@
+mod background;
 mod brush_renderer;
 mod canvas;
 mod context;
@@ -7,6 +8,10 @@ mod tile_reclaim;
 mod tile_store;
 mod viewport;
 
+pub use background::{
+    DottedBackgroundGpu, GpuBackgroundRenderer, GpuDottedBackground, GpuLineBackground,
+    GpuSolidBackground, LineBackgroundGpu, SolidBackgroundGpu, TransparentBackgroundGpu,
+};
 pub use brush_renderer::{BrushDrawOutput, GpuBrushRenderer, TileReclaimMode};
 pub use canvas::GpuCanvasCore;
 pub use error::GpuError;

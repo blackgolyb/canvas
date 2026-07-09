@@ -12,9 +12,7 @@ var<storage, read> tiles: array<ViewportTileDrawInfo>;
 var tile_texture: texture_2d_array<f32>;
 
 @group(0) @binding(2)
-var viewport_texture: texture_storage_2d<rgba8unorm, write>;
-
-const BACKGROUND: vec3<f32> = vec3<f32>(0.12549, 0.12941, 0.14118);
+var viewport_texture: texture_storage_2d<rgba8unorm, read_write>;
 
 @compute @workgroup_size(8, 8, 1)
 fn render_viewport_tile(@builtin(global_invocation_id) id: vec3<u32>) {
@@ -35,6 +33,10 @@ fn render_viewport_tile(@builtin(global_invocation_id) id: vec3<u32>) {
         i32(tile.layer_index),
         0,
     );
-    let out_color = vec4<f32>(src.rgb + BACKGROUND * (1.0 - src.a), 1.0);
-    textureStore(viewport_texture, dest, out_color);
+    if (src.a <= 0.0) {
+        return;
+    }
+
+    let dst = textureLoad(viewport_texture, dest);
+    textureStore(viewport_texture, dest, src + dst * (1.0 - src.a));
 }

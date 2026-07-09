@@ -1,6 +1,8 @@
+use crate::background::CanvasBackground;
 use crate::canvas::CanvasCore;
 use crate::tile::TileCoord;
 
+use super::background::GpuBackgroundRenderer;
 use super::brush_renderer::{GpuBrushRenderer, TileReclaimMode};
 use super::context;
 use super::error::GpuError;
@@ -15,6 +17,7 @@ pub struct GpuCanvasCore {
     queue: wgpu::Queue,
     tile_store: GpuTileStore,
     tile_reclaim: TileReclaimGpu,
+    background_renderer: GpuBackgroundRenderer,
     viewport_renderer: ViewportRenderer,
 }
 
@@ -22,6 +25,7 @@ impl GpuCanvasCore {
     pub async fn new() -> Result<Self, GpuError> {
         let (device, queue) = context::request_device().await?;
         let tile_reclaim = TileReclaimGpu::new(&device);
+        let background_renderer = GpuBackgroundRenderer::new(&device);
         let viewport_renderer = ViewportRenderer::new(&device);
 
         Ok(Self {
@@ -30,6 +34,7 @@ impl GpuCanvasCore {
             queue,
             tile_store: GpuTileStore::new(),
             tile_reclaim,
+            background_renderer,
             viewport_renderer,
         })
     }
@@ -111,7 +116,33 @@ impl GpuCanvasCore {
     pub fn render_viewport(
         &mut self,
         viewport: Viewport,
+        background: CanvasBackground,
     ) -> Result<&ViewportRenderTarget, GpuError> {
+        self.viewport_renderer.ensure_target(
+            &self.device,
+            viewport.width.max(1),
+            viewport.height.max(1),
+        );
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("canvas render viewport encoder"),
+            });
+        {
+            let target = self
+                .viewport_renderer
+                .target()
+                .expect("viewport target exists");
+            self.background_renderer.render(
+                &self.device,
+                &mut encoder,
+                viewport,
+                background,
+                target,
+            );
+        }
+
         let visible_tiles = self.canvas.tiles_intersecting_rect(
             viewport.origin_x,
             viewport.origin_y,
@@ -121,11 +152,17 @@ impl GpuCanvasCore {
 
         self.viewport_renderer.render(
             &self.device,
-            &self.queue,
+            &mut encoder,
             &self.tile_store,
             viewport,
             &visible_tiles,
-        )
+        )?;
+        self.queue.submit(Some(encoder.finish()));
+
+        Ok(self
+            .viewport_renderer
+            .target()
+            .expect("viewport target exists"))
     }
 
     pub fn viewport_render_target(&self) -> Option<&ViewportRenderTarget> {

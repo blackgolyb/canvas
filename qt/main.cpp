@@ -11,6 +11,7 @@
 #include <QQmlComponent>
 #include <QQmlContext>
 #include <QQmlError>
+#include <QSurfaceFormat>
 #include <QUrl>
 #include <QtQml>
 #include <cstdint>
@@ -46,6 +47,10 @@ int main(int argc, char *argv[])
     }
 
     qputenv("QSG_RHI_BACKEND", "vulkan");
+
+    QSurfaceFormat surfaceFormat;
+    surfaceFormat.setAlphaBufferSize(8);
+    QSurfaceFormat::setDefaultFormat(surfaceFormat);
 
     QGuiApplication app(argc, argv);
 
@@ -104,6 +109,7 @@ int main(int argc, char *argv[])
         return -1;
     }
 
+    window->setColor(Qt::transparent);
     window->setGraphicsDevice(QQuickGraphicsDevice::fromDeviceObjects(
         reinterpret_cast<VkPhysicalDevice>(static_cast<std::uintptr_t>(vulkanDeviceInfo.physical_device)),
         reinterpret_cast<VkDevice>(static_cast<std::uintptr_t>(vulkanDeviceInfo.device)),

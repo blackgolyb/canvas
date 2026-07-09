@@ -79,7 +79,7 @@ QSGNode *CanvasRenderItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData
             textureInfo.image,
             textureInfo.layout,
             textureSize,
-            QQuickWindow::TextureIsOpaque);
+            QQuickWindow::CreateTextureOptions());
         if (!texture) {
             m_wrappedImage = 0;
             m_wrappedGeneration = 0;

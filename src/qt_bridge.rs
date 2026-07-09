@@ -1,3 +1,4 @@
+use crate::background::{CanvasBackground, DottedBackground, LineBackground, SolidBackground};
 use crate::brush::{Point, StrokePath};
 use crate::brushes::{CircleBrushGpu, CircleBrushStroke, EraseBrushGpu, EraseBrushStroke};
 use crate::gpu::{GpuCanvasCore, Viewport};
@@ -39,6 +40,7 @@ struct CanvasBackend {
     circle_brush: CircleBrushGpu,
     erase_brush: EraseBrushGpu,
     viewport: Viewport,
+    background: CanvasBackground,
 }
 
 struct RenderWorker {
@@ -69,12 +71,18 @@ impl CanvasBackend {
                 width: 1,
                 height: 1,
             },
+            background: CanvasBackground::Dotted(DottedBackground {
+                background_color: [0.125, 0.129, 0.141, 1.0],
+                dot_color: [0.33, 0.35, 0.38, 1.0],
+                spacing: 32.0,
+                radius: 1.2,
+            }),
         })
     }
 
     fn render_viewport(&mut self) -> Result<(), String> {
         self.canvas
-            .render_viewport(self.viewport)
+            .render_viewport(self.viewport, self.background)
             .map(|_| ())
             .map_err(|error| error.to_string())
     }
@@ -215,6 +223,7 @@ fn render_worker_loop() {
 
 pub struct CanvasControllerState {
     active_tool: QString,
+    background_mode: QString,
     viewport_width: i32,
     viewport_height: i32,
     frame_generation: i32,
@@ -229,6 +238,7 @@ impl Default for CanvasControllerState {
     fn default() -> Self {
         Self {
             active_tool: QString::from("circle"),
+            background_mode: QString::from("dotted"),
             viewport_width: 0,
             viewport_height: 0,
             frame_generation: 0,
@@ -325,6 +335,25 @@ impl CanvasControllerState {
         self.request_viewport_render();
         Ok(())
     }
+
+    fn set_background(&mut self, mode: &str, background: CanvasBackground) -> Result<(), String> {
+        with_backend_mut(|backend| {
+            backend.background = background;
+            Ok(())
+        })?;
+        self.background_mode = QString::from(mode);
+        self.request_viewport_render();
+        Ok(())
+    }
+}
+
+fn color_rgba(red: f64, green: f64, blue: f64, alpha: f64) -> [f32; 4] {
+    [
+        red.clamp(0.0, 1.0) as f32,
+        green.clamp(0.0, 1.0) as f32,
+        blue.clamp(0.0, 1.0) as f32,
+        alpha.clamp(0.0, 1.0) as f32,
+    ]
 }
 
 fn pressure_to(pressure: f64, min: f64, base: f64) -> f64 {
@@ -400,6 +429,7 @@ mod ffi {
         #[qobject]
         #[qml_element]
         #[qproperty(QString, active_tool, cxx_name = "activeTool")]
+        #[qproperty(QString, background_mode, cxx_name = "backgroundMode")]
         #[qproperty(i32, viewport_width, cxx_name = "viewportWidth")]
         #[qproperty(i32, viewport_height, cxx_name = "viewportHeight")]
         #[qproperty(i32, frame_generation, cxx_name = "frameGeneration")]
@@ -414,6 +444,48 @@ mod ffi {
 
         #[qinvokable]
         fn select_erase_brush(self: Pin<&mut CanvasController>);
+
+        #[qinvokable]
+        fn set_transparent_background(self: Pin<&mut CanvasController>);
+
+        #[qinvokable]
+        fn set_solid_background(
+            self: Pin<&mut CanvasController>,
+            red: f64,
+            green: f64,
+            blue: f64,
+            alpha: f64,
+        );
+
+        #[qinvokable]
+        fn set_dotted_background(
+            self: Pin<&mut CanvasController>,
+            background_red: f64,
+            background_green: f64,
+            background_blue: f64,
+            background_alpha: f64,
+            dot_red: f64,
+            dot_green: f64,
+            dot_blue: f64,
+            dot_alpha: f64,
+            spacing: f64,
+            radius: f64,
+        );
+
+        #[qinvokable]
+        fn set_line_background(
+            self: Pin<&mut CanvasController>,
+            background_red: f64,
+            background_green: f64,
+            background_blue: f64,
+            background_alpha: f64,
+            line_red: f64,
+            line_green: f64,
+            line_blue: f64,
+            line_alpha: f64,
+            spacing: f64,
+            width: f64,
+        );
 
         #[qinvokable]
         fn pointer_pressed(self: Pin<&mut CanvasController>, x: f64, y: f64, pressure: f64);
@@ -458,6 +530,111 @@ impl ffi::CanvasController {
         rust.tool = ActiveTool::Erase;
         rust.active_tool = QString::from("erase");
         self.active_tool_changed();
+    }
+
+    pub fn set_transparent_background(mut self: Pin<&mut Self>) {
+        let updated = self
+            .as_mut()
+            .rust_mut()
+            .set_background("transparent", CanvasBackground::Transparent)
+            .is_ok();
+        if updated {
+            self.as_mut().background_mode_changed();
+            self.frame_generation_changed();
+        }
+    }
+
+    pub fn set_solid_background(
+        mut self: Pin<&mut Self>,
+        red: f64,
+        green: f64,
+        blue: f64,
+        alpha: f64,
+    ) {
+        let color = color_rgba(red, green, blue, alpha);
+        let updated = self
+            .as_mut()
+            .rust_mut()
+            .set_background("solid", CanvasBackground::Solid(SolidBackground { color }))
+            .is_ok();
+        if updated {
+            self.as_mut().background_mode_changed();
+            self.frame_generation_changed();
+        }
+    }
+
+    pub fn set_dotted_background(
+        mut self: Pin<&mut Self>,
+        background_red: f64,
+        background_green: f64,
+        background_blue: f64,
+        background_alpha: f64,
+        dot_red: f64,
+        dot_green: f64,
+        dot_blue: f64,
+        dot_alpha: f64,
+        spacing: f64,
+        radius: f64,
+    ) {
+        let background_color = color_rgba(
+            background_red,
+            background_green,
+            background_blue,
+            background_alpha,
+        );
+        let dot_color = color_rgba(dot_red, dot_green, dot_blue, dot_alpha);
+        let background = CanvasBackground::Dotted(DottedBackground {
+            background_color,
+            dot_color,
+            spacing: spacing.clamp(1.0, 512.0) as f32,
+            radius: radius.clamp(0.0, 16.0) as f32,
+        });
+        let updated = self
+            .as_mut()
+            .rust_mut()
+            .set_background("dotted", background)
+            .is_ok();
+        if updated {
+            self.as_mut().background_mode_changed();
+            self.frame_generation_changed();
+        }
+    }
+
+    pub fn set_line_background(
+        mut self: Pin<&mut Self>,
+        background_red: f64,
+        background_green: f64,
+        background_blue: f64,
+        background_alpha: f64,
+        line_red: f64,
+        line_green: f64,
+        line_blue: f64,
+        line_alpha: f64,
+        spacing: f64,
+        width: f64,
+    ) {
+        let background_color = color_rgba(
+            background_red,
+            background_green,
+            background_blue,
+            background_alpha,
+        );
+        let line_color = color_rgba(line_red, line_green, line_blue, line_alpha);
+        let background = CanvasBackground::Lines(LineBackground {
+            background_color,
+            line_color,
+            spacing: spacing.clamp(1.0, 512.0) as f32,
+            width: width.clamp(0.0, 32.0) as f32,
+        });
+        let updated = self
+            .as_mut()
+            .rust_mut()
+            .set_background("lines", background)
+            .is_ok();
+        if updated {
+            self.as_mut().background_mode_changed();
+            self.frame_generation_changed();
+        }
     }
 
     pub fn pointer_pressed(mut self: Pin<&mut Self>, x: f64, y: f64, pressure: f64) {
