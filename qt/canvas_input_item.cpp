@@ -1,7 +1,9 @@
 #include "canvas_input_item.h"
 
+#include <QCursor>
 #include <QEvent>
 #include <QEventPoint>
+#include <QHoverEvent>
 #include <QMetaObject>
 #include <QMouseEvent>
 #include <QTabletEvent>
@@ -29,6 +31,7 @@ CanvasInputItem::CanvasInputItem(QQuickItem *parent)
 {
     setAcceptedMouseButtons(Qt::AllButtons);
     setAcceptHoverEvents(true);
+    setCursor(QCursor(Qt::BlankCursor));
     setFlag(QQuickItem::ItemAcceptsInputMethod, true);
 }
 
@@ -62,6 +65,7 @@ bool CanvasInputItem::event(QEvent *event)
         const QPointF position = tabletEvent->position();
         const qreal rawPressure = tabletEvent->pressure();
         m_lastTabletEvent.restart();
+        forwardHover(position.x(), position.y(), true);
 
         PointerPhase phase = PointerPhase::Moved;
         QString phaseName = QStringLiteral("move");
@@ -90,6 +94,24 @@ bool CanvasInputItem::event(QEvent *event)
     default:
         return QQuickItem::event(event);
     }
+}
+
+void CanvasInputItem::hoverEnterEvent(QHoverEvent *event)
+{
+    forwardHover(event->position().x(), event->position().y(), true);
+    event->accept();
+}
+
+void CanvasInputItem::hoverMoveEvent(QHoverEvent *event)
+{
+    forwardHover(event->position().x(), event->position().y(), true);
+    event->accept();
+}
+
+void CanvasInputItem::hoverLeaveEvent(QHoverEvent *event)
+{
+    forwardHover(0.0, 0.0, false);
+    event->accept();
 }
 
 void CanvasInputItem::mousePressEvent(QMouseEvent *event)
@@ -223,4 +245,19 @@ void CanvasInputItem::forwardPointer(PointerPhase phase, qreal x, qreal y, qreal
         Q_ARG(double, static_cast<double>(x)),
         Q_ARG(double, static_cast<double>(y)),
         Q_ARG(double, static_cast<double>(pressure)));
+}
+
+void CanvasInputItem::forwardHover(qreal x, qreal y, bool visible)
+{
+    if (!m_controller) {
+        return;
+    }
+
+    QMetaObject::invokeMethod(
+        m_controller,
+        "pointerHovered",
+        Qt::DirectConnection,
+        Q_ARG(double, static_cast<double>(x)),
+        Q_ARG(double, static_cast<double>(y)),
+        Q_ARG(bool, visible));
 }

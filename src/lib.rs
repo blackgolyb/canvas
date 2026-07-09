@@ -2,6 +2,7 @@ pub mod background;
 pub mod brush;
 pub mod brushes;
 pub mod canvas;
+pub mod cursor;
 pub mod gpu;
 #[cfg(feature = "qt")]
 pub mod qt_bridge;
@@ -14,6 +15,10 @@ pub use brushes::{
     EraseBrushStroke, GpuCircleBrushStroke, GpuEraseBrushStroke,
 };
 pub use canvas::{CanvasCore, StrokeTile};
+pub use cursor::{
+    CanvasCursor, GpuCursorRenderer, GpuInvertedRingCursor, GpuSolidCircleCursor,
+    InvertedRingCursor, InvertedRingCursorGpu, SolidCircleCursor, SolidCircleCursorGpu,
+};
 pub use gpu::{
     BrushDrawOutput, DottedBackgroundGpu, GpuBackgroundRenderer, GpuBrushRenderer, GpuCanvasCore,
     GpuDottedBackground, GpuError, GpuLineBackground, GpuSolidBackground, GpuTileDrawInfo,

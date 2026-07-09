@@ -24,6 +24,9 @@ signals:
 
 protected:
     bool event(QEvent *event) override;
+    void hoverEnterEvent(QHoverEvent *event) override;
+    void hoverMoveEvent(QHoverEvent *event) override;
+    void hoverLeaveEvent(QHoverEvent *event) override;
     void mousePressEvent(QMouseEvent *event) override;
     void mouseMoveEvent(QMouseEvent *event) override;
     void mouseReleaseEvent(QMouseEvent *event) override;
@@ -40,6 +43,7 @@ private:
     qreal filteredMousePressure(qreal rawPressure) const;
     void setLastInputEvent(const QString &event);
     void forwardPointer(PointerPhase phase, qreal x, qreal y, qreal pressure);
+    void forwardHover(qreal x, qreal y, bool visible);
 
     QPointer<QObject> m_controller;
     QString m_lastInputEvent;

@@ -1,5 +1,6 @@
 use crate::background::CanvasBackground;
 use crate::canvas::CanvasCore;
+use crate::cursor::{CanvasCursor, GpuCursorRenderer};
 use crate::tile::TileCoord;
 
 use super::background::GpuBackgroundRenderer;
@@ -18,6 +19,7 @@ pub struct GpuCanvasCore {
     tile_store: GpuTileStore,
     tile_reclaim: TileReclaimGpu,
     background_renderer: GpuBackgroundRenderer,
+    cursor_renderer: GpuCursorRenderer,
     viewport_renderer: ViewportRenderer,
 }
 
@@ -26,6 +28,7 @@ impl GpuCanvasCore {
         let (device, queue) = context::request_device().await?;
         let tile_reclaim = TileReclaimGpu::new(&device);
         let background_renderer = GpuBackgroundRenderer::new(&device);
+        let cursor_renderer = GpuCursorRenderer::new(&device);
         let viewport_renderer = ViewportRenderer::new(&device);
 
         Ok(Self {
@@ -35,6 +38,7 @@ impl GpuCanvasCore {
             tile_store: GpuTileStore::new(),
             tile_reclaim,
             background_renderer,
+            cursor_renderer,
             viewport_renderer,
         })
     }
@@ -117,6 +121,7 @@ impl GpuCanvasCore {
         &mut self,
         viewport: Viewport,
         background: CanvasBackground,
+        cursor: CanvasCursor,
     ) -> Result<&ViewportRenderTarget, GpuError> {
         self.viewport_renderer.ensure_target(
             &self.device,
@@ -157,6 +162,14 @@ impl GpuCanvasCore {
             viewport,
             &visible_tiles,
         )?;
+        {
+            let target = self
+                .viewport_renderer
+                .target()
+                .expect("viewport target exists");
+            self.cursor_renderer
+                .render(&self.device, &mut encoder, cursor, target);
+        }
         self.queue.submit(Some(encoder.finish()));
 
         Ok(self

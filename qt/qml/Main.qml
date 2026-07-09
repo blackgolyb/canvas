@@ -169,6 +169,18 @@ Window {
                 }
 
                 ToolbarButton {
+                    label: "Cursor A"
+                    selected: root.controller.cursorMode === "solid"
+                    onClicked: root.controller.selectSolidCircleCursor()
+                }
+
+                ToolbarButton {
+                    label: "Cursor B"
+                    selected: root.controller.cursorMode === "inverted"
+                    onClicked: root.controller.selectInvertedRingCursor()
+                }
+
+                ToolbarButton {
                     label: "Solid"
                     selected: root.regularBackgroundKind === "solid"
                     onClicked: {

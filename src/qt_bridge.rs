@@ -1,6 +1,7 @@
 use crate::background::{CanvasBackground, DottedBackground, LineBackground, SolidBackground};
 use crate::brush::{Point, StrokePath};
 use crate::brushes::{CircleBrushGpu, CircleBrushStroke, EraseBrushGpu, EraseBrushStroke};
+use crate::cursor::{CanvasCursor, InvertedRingCursor, SolidCircleCursor};
 use crate::gpu::{GpuCanvasCore, Viewport};
 use core::pin::Pin;
 #[cfg(feature = "qt")]
@@ -14,6 +15,12 @@ use std::thread;
 enum ActiveTool {
     Circle,
     Erase,
+}
+
+#[derive(Clone, Copy)]
+enum CursorMode {
+    SolidCircle,
+    InvertedRing,
 }
 
 #[repr(C)]
@@ -41,6 +48,7 @@ struct CanvasBackend {
     erase_brush: EraseBrushGpu,
     viewport: Viewport,
     background: CanvasBackground,
+    cursor: CanvasCursor,
 }
 
 struct RenderWorker {
@@ -77,12 +85,13 @@ impl CanvasBackend {
                 spacing: 32.0,
                 radius: 1.2,
             }),
+            cursor: CanvasCursor::Hidden,
         })
     }
 
     fn render_viewport(&mut self) -> Result<(), String> {
         self.canvas
-            .render_viewport(self.viewport, self.background)
+            .render_viewport(self.viewport, self.background, self.cursor)
             .map(|_| ())
             .map_err(|error| error.to_string())
     }
@@ -224,6 +233,8 @@ fn render_worker_loop() {
 pub struct CanvasControllerState {
     active_tool: QString,
     background_mode: QString,
+    cursor_mode: QString,
+    brush_radius: f64,
     viewport_width: i32,
     viewport_height: i32,
     frame_generation: i32,
@@ -231,7 +242,8 @@ pub struct CanvasControllerState {
     tool: ActiveTool,
     last_point: Option<Point>,
     last_point_pressure: Option<f64>,
-    radius: f32,
+    cursor: CursorMode,
+    cursor_position: Option<[f32; 2]>,
 }
 
 impl Default for CanvasControllerState {
@@ -239,6 +251,8 @@ impl Default for CanvasControllerState {
         Self {
             active_tool: QString::from("circle"),
             background_mode: QString::from("dotted"),
+            cursor_mode: QString::from("inverted"),
+            brush_radius: 16.0,
             viewport_width: 0,
             viewport_height: 0,
             frame_generation: 0,
@@ -246,7 +260,8 @@ impl Default for CanvasControllerState {
             tool: ActiveTool::Circle,
             last_point: None,
             last_point_pressure: None,
-            radius: 16.0,
+            cursor: CursorMode::InvertedRing,
+            cursor_position: None,
         }
     }
 }
@@ -276,8 +291,8 @@ impl CanvasControllerState {
         };
 
         let previous_pressure = self.last_point_pressure.unwrap_or(pressure);
-        let start_radius = pressure_radius(self.radius, previous_pressure);
-        let end_radius = pressure_radius(self.radius, pressure);
+        let start_radius = pressure_radius(self.brush_radius as f32, previous_pressure);
+        let end_radius = pressure_radius(self.brush_radius as f32, pressure);
         let opacity = pressure_opacity(pressure);
         let tool = self.tool;
 
@@ -344,6 +359,45 @@ impl CanvasControllerState {
         self.background_mode = QString::from(mode);
         self.request_viewport_render();
         Ok(())
+    }
+
+    fn set_cursor_position(&mut self, x: f64, y: f64, visible: bool) -> Result<(), String> {
+        self.cursor_position = visible.then_some([x as f32, y as f32]);
+        self.sync_render_cursor()
+    }
+
+    fn set_cursor_mode(&mut self, mode: CursorMode) -> Result<(), String> {
+        self.cursor = mode;
+        self.cursor_mode = match mode {
+            CursorMode::SolidCircle => QString::from("solid"),
+            CursorMode::InvertedRing => QString::from("inverted"),
+        };
+        self.sync_render_cursor()?;
+        self.request_viewport_render();
+        Ok(())
+    }
+
+    fn sync_render_cursor(&self) -> Result<(), String> {
+        let cursor = match self.cursor_position {
+            None => CanvasCursor::Hidden,
+            Some(center) => match self.cursor {
+                CursorMode::SolidCircle => CanvasCursor::SolidCircle(SolidCircleCursor {
+                    center,
+                    radius: self.brush_radius as f32,
+                    color: [0.08, 0.55, 1.0, 0.22],
+                }),
+                CursorMode::InvertedRing => CanvasCursor::InvertedRing(InvertedRingCursor {
+                    center,
+                    radius: self.brush_radius as f32,
+                    border_width: 1.0,
+                }),
+            },
+        };
+
+        with_backend_mut(|backend| {
+            backend.cursor = cursor;
+            Ok(())
+        })
     }
 }
 
@@ -430,6 +484,8 @@ mod ffi {
         #[qml_element]
         #[qproperty(QString, active_tool, cxx_name = "activeTool")]
         #[qproperty(QString, background_mode, cxx_name = "backgroundMode")]
+        #[qproperty(QString, cursor_mode, cxx_name = "cursorMode")]
+        #[qproperty(f64, brush_radius, cxx_name = "brushRadius")]
         #[qproperty(i32, viewport_width, cxx_name = "viewportWidth")]
         #[qproperty(i32, viewport_height, cxx_name = "viewportHeight")]
         #[qproperty(i32, frame_generation, cxx_name = "frameGeneration")]
@@ -444,6 +500,12 @@ mod ffi {
 
         #[qinvokable]
         fn select_erase_brush(self: Pin<&mut CanvasController>);
+
+        #[qinvokable]
+        fn select_solid_circle_cursor(self: Pin<&mut CanvasController>);
+
+        #[qinvokable]
+        fn select_inverted_ring_cursor(self: Pin<&mut CanvasController>);
 
         #[qinvokable]
         fn set_transparent_background(self: Pin<&mut CanvasController>);
@@ -495,6 +557,9 @@ mod ffi {
 
         #[qinvokable]
         fn pointer_released(self: Pin<&mut CanvasController>, x: f64, y: f64, pressure: f64);
+
+        #[qinvokable]
+        fn pointer_hovered(self: Pin<&mut CanvasController>, x: f64, y: f64, visible: bool);
     }
 }
 
@@ -530,6 +595,30 @@ impl ffi::CanvasController {
         rust.tool = ActiveTool::Erase;
         rust.active_tool = QString::from("erase");
         self.active_tool_changed();
+    }
+
+    pub fn select_solid_circle_cursor(mut self: Pin<&mut Self>) {
+        let updated = self
+            .as_mut()
+            .rust_mut()
+            .set_cursor_mode(CursorMode::SolidCircle)
+            .is_ok();
+        if updated {
+            self.as_mut().cursor_mode_changed();
+            self.frame_generation_changed();
+        }
+    }
+
+    pub fn select_inverted_ring_cursor(mut self: Pin<&mut Self>) {
+        let updated = self
+            .as_mut()
+            .rust_mut()
+            .set_cursor_mode(CursorMode::InvertedRing)
+            .is_ok();
+        if updated {
+            self.as_mut().cursor_mode_changed();
+            self.frame_generation_changed();
+        }
     }
 
     pub fn set_transparent_background(mut self: Pin<&mut Self>) {
@@ -638,21 +727,30 @@ impl ffi::CanvasController {
     }
 
     pub fn pointer_pressed(mut self: Pin<&mut Self>, x: f64, y: f64, pressure: f64) {
+        let mut updated = false;
         {
             let mut rust = self.as_mut().rust_mut();
             rust.last_pressure = pressure;
             rust.last_point = Some(rust.canvas_point(x, y));
             rust.last_point_pressure = Some(pressure);
+            if rust.set_cursor_position(x, y, true).is_ok() {
+                rust.request_viewport_render();
+                updated = true;
+            }
         }
-        self.last_pressure_changed();
+        self.as_mut().last_pressure_changed();
+        if updated {
+            self.frame_generation_changed();
+        }
     }
 
     pub fn pointer_moved(mut self: Pin<&mut Self>, x: f64, y: f64, pressure: f64) {
         let updated = {
             let mut rust = self.as_mut().rust_mut();
             rust.last_pressure = pressure;
+            let cursor_updated = rust.set_cursor_position(x, y, true).is_ok();
             let point = rust.canvas_point(x, y);
-            if rust.draw_to(point, pressure).is_ok() {
+            if rust.draw_to(point, pressure).is_ok() || cursor_updated {
                 rust.request_viewport_render();
                 true
             } else {
@@ -673,5 +771,20 @@ impl ffi::CanvasController {
             rust.last_point_pressure = None;
         }
         self.as_mut().last_pressure_changed();
+    }
+
+    pub fn pointer_hovered(mut self: Pin<&mut Self>, x: f64, y: f64, visible: bool) {
+        let updated = {
+            let mut rust = self.as_mut().rust_mut();
+            if rust.set_cursor_position(x, y, visible).is_ok() {
+                rust.request_viewport_render();
+                true
+            } else {
+                false
+            }
+        };
+        if updated {
+            self.frame_generation_changed();
+        }
     }
 }
