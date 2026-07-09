@@ -29,5 +29,6 @@ private:
     QPointer<QObject> m_controller;
     QMetaObject::Connection m_frameConnection;
     std::uint64_t m_wrappedImage = 0;
+    std::int32_t m_wrappedGeneration = 0;
     QSize m_wrappedSize;
 };

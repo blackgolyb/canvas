@@ -52,6 +52,7 @@ QSGNode *CanvasRenderItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData
     if (!window() || !m_controller) {
         delete node;
         m_wrappedImage = 0;
+        m_wrappedGeneration = 0;
         m_wrappedSize = QSize();
         return nullptr;
     }
@@ -59,10 +60,12 @@ QSGNode *CanvasRenderItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData
     CanvasQtViewportTextureInfo textureInfo;
     const int generation = m_controller->property("frameGeneration").toInt();
     if (!canvas_qt_viewport_texture_info(generation, &textureInfo) || textureInfo.image == 0) {
-        delete node;
-        m_wrappedImage = 0;
-        m_wrappedSize = QSize();
-        return nullptr;
+        QMetaObject::invokeMethod(this, "scheduleUpdate", Qt::QueuedConnection);
+        return node;
+    }
+
+    if (textureInfo.generation != generation) {
+        QMetaObject::invokeMethod(this, "scheduleUpdate", Qt::QueuedConnection);
     }
 
     const QSize textureSize(static_cast<int>(textureInfo.width), static_cast<int>(textureInfo.height));
@@ -79,6 +82,7 @@ QSGNode *CanvasRenderItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData
             QQuickWindow::TextureIsOpaque);
         if (!texture) {
             m_wrappedImage = 0;
+            m_wrappedGeneration = 0;
             m_wrappedSize = QSize();
             return nullptr;
         }
@@ -89,6 +93,11 @@ QSGNode *CanvasRenderItem::updatePaintNode(QSGNode *oldNode, UpdatePaintNodeData
         node->setFiltering(QSGTexture::Nearest);
         m_wrappedImage = textureInfo.image;
         m_wrappedSize = textureSize;
+    }
+
+    if (m_wrappedGeneration != textureInfo.generation) {
+        node->markDirty(QSGNode::DirtyMaterial);
+        m_wrappedGeneration = textureInfo.generation;
     }
 
     node->setRect(boundingRect());

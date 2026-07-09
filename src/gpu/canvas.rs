@@ -127,4 +127,8 @@ impl GpuCanvasCore {
             &visible_tiles,
         )
     }
+
+    pub fn viewport_render_target(&self) -> Option<&ViewportRenderTarget> {
+        self.viewport_renderer.target()
+    }
 }

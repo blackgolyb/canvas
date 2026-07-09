@@ -194,6 +194,10 @@ impl ViewportRenderer {
         Ok(self.target.as_ref().expect("viewport target exists"))
     }
 
+    pub fn target(&self) -> Option<&ViewportRenderTarget> {
+        self.target.as_ref()
+    }
+
     fn ensure_target(&mut self, device: &wgpu::Device, width: u32, height: u32) {
         let needs_new_target = self
             .target

@@ -5,7 +5,9 @@ use core::pin::Pin;
 #[cfg(feature = "qt")]
 use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Condvar, Mutex, OnceLock};
+use std::thread;
 
 #[derive(Clone, Copy)]
 enum ActiveTool {
@@ -37,6 +39,18 @@ struct CanvasBackend {
     circle_brush: CircleBrushGpu,
     erase_brush: EraseBrushGpu,
     viewport: Viewport,
+}
+
+struct RenderWorker {
+    state: Mutex<RenderState>,
+    requested: Condvar,
+}
+
+#[derive(Default)]
+struct RenderState {
+    requested_generation: i32,
+    completed_generation: i32,
+    latest_texture: Option<CanvasQtViewportTextureInfo>,
 }
 
 impl CanvasBackend {
@@ -83,10 +97,10 @@ impl CanvasBackend {
         }
     }
 
-    fn viewport_texture_info(&mut self, generation: i32) -> Option<CanvasQtViewportTextureInfo> {
+    fn viewport_texture_info(&self, generation: i32) -> Option<CanvasQtViewportTextureInfo> {
         use ash::vk::Handle;
 
-        let target = self.canvas.render_viewport(self.viewport).ok()?;
+        let target = self.canvas.viewport_render_target()?;
         let image = unsafe {
             target
                 .texture()
@@ -106,6 +120,8 @@ impl CanvasBackend {
 }
 
 static CANVAS_BACKEND: OnceLock<Result<Mutex<CanvasBackend>, String>> = OnceLock::new();
+static RENDER_WORKER: OnceLock<RenderWorker> = OnceLock::new();
+static RENDER_THREAD_STARTED: AtomicBool = AtomicBool::new(false);
 
 fn backend_mutex() -> Result<&'static Mutex<CanvasBackend>, String> {
     match CANVAS_BACKEND.get_or_init(|| CanvasBackend::new().map(Mutex::new)) {
@@ -122,6 +138,79 @@ fn with_backend_mut<R>(
         .lock()
         .map_err(|_| String::from("canvas backend mutex was poisoned"))?;
     callback(&mut backend)
+}
+
+fn render_worker() -> &'static RenderWorker {
+    RENDER_WORKER.get_or_init(|| RenderWorker {
+        state: Mutex::new(RenderState::default()),
+        requested: Condvar::new(),
+    })
+}
+
+fn ensure_render_thread_started() {
+    if RENDER_THREAD_STARTED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+
+    let _ = thread::Builder::new()
+        .name(String::from("canvas viewport renderer"))
+        .spawn(render_worker_loop);
+}
+
+fn request_viewport_render(generation: i32) {
+    let worker = render_worker();
+    let Ok(mut state) = worker.state.lock() else {
+        return;
+    };
+
+    state.requested_generation = generation;
+    worker.requested.notify_one();
+}
+
+fn completed_viewport_texture_info() -> Option<CanvasQtViewportTextureInfo> {
+    let worker = render_worker();
+    worker
+        .state
+        .lock()
+        .ok()
+        .and_then(|state| state.latest_texture)
+}
+
+fn render_worker_loop() {
+    loop {
+        let generation = {
+            let worker = render_worker();
+            let Ok(mut state) = worker.state.lock() else {
+                return;
+            };
+
+            while state.requested_generation == state.completed_generation {
+                let Ok(next_state) = worker.requested.wait(state) else {
+                    return;
+                };
+                state = next_state;
+            }
+
+            state.requested_generation
+        };
+
+        let texture_info = with_backend_mut(|backend| {
+            backend.render_viewport()?;
+            backend
+                .viewport_texture_info(generation)
+                .ok_or_else(|| String::from("viewport texture is not available"))
+        })
+        .ok();
+
+        if let Some(texture_info) = texture_info {
+            let worker = render_worker();
+            let Ok(mut state) = worker.state.lock() else {
+                return;
+            };
+            state.completed_generation = generation;
+            state.latest_texture = Some(texture_info);
+        }
+    }
 }
 
 pub struct CanvasControllerState {
@@ -153,6 +242,11 @@ impl Default for CanvasControllerState {
 }
 
 impl CanvasControllerState {
+    fn request_viewport_render(&mut self) {
+        self.frame_generation = self.frame_generation.wrapping_add(1);
+        request_viewport_render(self.frame_generation);
+    }
+
     fn canvas_point(&self, x: f64, y: f64) -> Point {
         let (origin_x, origin_y) =
             with_backend_mut(|backend| Ok((backend.viewport.origin_x, backend.viewport.origin_y)))
@@ -219,12 +313,6 @@ impl CanvasControllerState {
         Ok(())
     }
 
-    fn render_viewport(&mut self) -> Result<(), String> {
-        with_backend_mut(|backend| backend.render_viewport())?;
-        self.frame_generation = self.frame_generation.wrapping_add(1);
-        Ok(())
-    }
-
     fn resize_viewport(&mut self, width: u32, height: u32) -> Result<(), String> {
         self.viewport_width = width as i32;
         self.viewport_height = height as i32;
@@ -232,9 +320,9 @@ impl CanvasControllerState {
         with_backend_mut(|backend| {
             backend.viewport.width = width.max(1);
             backend.viewport.height = height.max(1);
-            backend.render_viewport()
+            Ok(())
         })?;
-        self.frame_generation = self.frame_generation.wrapping_add(1);
+        self.request_viewport_render();
         Ok(())
     }
 }
@@ -253,7 +341,12 @@ fn pressure_radius(base_radius: f32, pressure: f64) -> f32 {
 
 #[no_mangle]
 pub extern "C" fn canvas_qt_init_gpu() -> bool {
-    backend_mutex().is_ok()
+    if backend_mutex().is_ok() {
+        ensure_render_thread_started();
+        true
+    } else {
+        false
+    }
 }
 
 #[no_mangle]
@@ -278,18 +371,14 @@ pub unsafe extern "C" fn canvas_qt_vulkan_device_info(out: *mut CanvasQtVulkanDe
 
 #[no_mangle]
 pub unsafe extern "C" fn canvas_qt_viewport_texture_info(
-    generation: i32,
+    _generation: i32,
     out: *mut CanvasQtViewportTextureInfo,
 ) -> bool {
     if out.is_null() {
         return false;
     }
 
-    let Ok(info) = with_backend_mut(|backend| {
-        backend
-            .viewport_texture_info(generation)
-            .ok_or_else(|| String::from("viewport texture is not available"))
-    }) else {
+    let Some(info) = completed_viewport_texture_info() else {
         return false;
     };
 
@@ -386,9 +475,12 @@ impl ffi::CanvasController {
             let mut rust = self.as_mut().rust_mut();
             rust.last_pressure = pressure;
             let point = rust.canvas_point(x, y);
-            rust.draw_to(point, pressure)
-                .and_then(|_| rust.render_viewport())
-                .is_ok()
+            if rust.draw_to(point, pressure).is_ok() {
+                rust.request_viewport_render();
+                true
+            } else {
+                false
+            }
         };
         self.as_mut().last_pressure_changed();
         if updated {
@@ -397,16 +489,12 @@ impl ffi::CanvasController {
     }
 
     pub fn pointer_released(mut self: Pin<&mut Self>, _x: f64, _y: f64, _pressure: f64) {
-        let updated = {
+        {
             let mut rust = self.as_mut().rust_mut();
             rust.last_pressure = 0.0;
             rust.last_point = None;
             rust.last_point_pressure = None;
-            rust.render_viewport().is_ok()
-        };
-        self.as_mut().last_pressure_changed();
-        if updated {
-            self.frame_generation_changed();
         }
+        self.as_mut().last_pressure_changed();
     }
 }
