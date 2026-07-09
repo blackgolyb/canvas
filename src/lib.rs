@@ -2,6 +2,8 @@ pub mod brush;
 pub mod brushes;
 pub mod canvas;
 pub mod gpu;
+#[cfg(feature = "qt")]
+pub mod qt_bridge;
 pub mod tile;
 
 pub use brush::{BrushCommand, Point, StrokeBounds, StrokePath};

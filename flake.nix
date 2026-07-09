@@ -28,10 +28,17 @@
         devShells.default = pkgs.mkShell {
           packages = with pkgs; [
             cargo
+            cmake
             clippy
+            ninja
             pkg-config
             rustc
             rustfmt
+
+            qt6.qtbase
+            qt6.qtdeclarative
+            qt6.qtdeclarative.dev
+            qt6.qtwayland
 
             mesa-demos
             pciutils
@@ -55,6 +62,8 @@
             echo "canvas dev shell"
             echo "  cargo test"
             echo "  cargo run --example render_strokes"
+            echo "  cmake -S qt -B build/qt -G Ninja && cmake --build build/qt"
+            echo "  ./build/qt/canvas_qt"
             echo "  vulkaninfo --summary"
           '';
         };

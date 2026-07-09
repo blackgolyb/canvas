@@ -34,6 +34,54 @@ The example writes:
 output/brush_strokes.png
 ```
 
+Build the Qt/QML shell:
+
+```bash
+make all
+```
+
+Run the Qt/QML shell:
+
+```bash
+make run
+```
+
+If Qt picks the wrong platform plugin, force one:
+
+```bash
+make run-wayland
+make run-x11
+```
+
+If your shell does not export `WAYLAND_DISPLAY` but `/run/user/$UID/wayland-*` exists, the app auto-detects the first Wayland socket. You can also force it manually:
+
+```bash
+WAYLAND_DISPLAY=wayland-1 make run-wayland
+```
+
+Run the headless startup smoke test:
+
+```bash
+make run-headless
+```
+
+Equivalent manual Qt build:
+
+```bash
+cmake -S qt -B build/qt -G Ninja
+cmake --build build/qt
+```
+
+The Qt build invokes Cargo with `--features qt` and links the generated `cxx-qt` `CanvasController` QML module.
+
+Equivalent manual run:
+
+```bash
+./build/qt/canvas_qt
+```
+
+The first Qt step includes a QML toolbar, a tablet-aware `CanvasInputItem`, and a placeholder canvas. GPU tile rendering stays planned as the next Vulkan/QRhi interop step.
+
 Check Vulkan visibility if `wgpu` reports `AdapterNotFound`:
 
 ```bash
